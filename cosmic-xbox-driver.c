@@ -373,18 +373,25 @@ static void stop_hardware_rumble(void) {
     }
 }
 
-/* Handle uinput force feedback requests from games/Steam/Wine */
+
 static void handle_uinput_ff(int uinput_fd) {
     if (g_disable_rumble) return;
+
     struct input_event ev;
+
     while (read(uinput_fd, &ev, sizeof(ev)) == sizeof(ev)) {
+
         if (ev.type == EV_UINPUT) {
+
             if (ev.code == UI_FF_UPLOAD) {
                 struct uinput_ff_upload upload;
                 memset(&upload, 0, sizeof(upload));
+
                 upload.request_id = ev.value;
+
                 if (ioctl(uinput_fd, UI_BEGIN_FF_UPLOAD, &upload) == 0) {
                     int id = upload.effect.id;
+
                     if (id < 0) {
                         for (int i = 0; i < MAX_EFFECTS; i++) {
                             if (!g_state.effect_uploaded[i]) {
@@ -392,52 +399,89 @@ static void handle_uinput_ff(int uinput_fd) {
                                 break;
                             }
                         }
+
                         if (id < 0) id = 0;
                         upload.effect.id = id;
                     }
+
                     if (id >= 0 && id < MAX_EFFECTS) {
                         g_state.effects[id] = upload.effect;
                         g_state.effect_uploaded[id] = true;
+
                         printf("[cosmic-xbox-driver] Force Feedback: Uploaded effect ID %d (Strong: %u, Weak: %u, Length: %ums)\n",
-                               id, upload.effect.u.rumble.strong_magnitude, upload.effect.u.rumble.weak_magnitude, upload.effect.replay.length);
+                               id,
+                               upload.effect.u.rumble.strong_magnitude,
+                               upload.effect.u.rumble.weak_magnitude,
+                               upload.effect.replay.length);
+
                         fflush(stdout);
                     }
+
                     upload.retval = 0;
                     ioctl(uinput_fd, UI_END_FF_UPLOAD, &upload);
                 }
+
             } else if (ev.code == UI_FF_ERASE) {
                 struct uinput_ff_erase erase;
                 memset(&erase, 0, sizeof(erase));
+
                 erase.request_id = ev.value;
+
                 if (ioctl(uinput_fd, UI_BEGIN_FF_ERASE, &erase) == 0) {
                     if (erase.effect_id < MAX_EFFECTS) {
                         g_state.effect_uploaded[erase.effect_id] = false;
-                        printf("[cosmic-xbox-driver] Force Feedback: Erased effect ID %u\n", erase.effect_id);
+
+                        printf("[cosmic-xbox-driver] Force Feedback: Erased effect ID %u\n",
+                               erase.effect_id);
+
                         fflush(stdout);
                     }
+
                     erase.retval = 0;
                     ioctl(uinput_fd, UI_END_FF_ERASE, &erase);
                 }
             }
+
         } else if (ev.type == EV_FF) {
+
             int id = ev.code;
-            if (id >= 0 && id < MAX_EFFECTS && g_state.effect_uploaded[id]) {
-                if (ev.value > 0) {
-                    uint16_t strong = g_state.effects[id].u.rumble.strong_magnitude;
-                    uint16_t weak   = g_state.effects[id].u.rumble.weak_magnitude;
-                    uint16_t length = g_state.effects[id].replay.length;
-                    printf("[cosmic-xbox-driver] Force Feedback: PLAY -> Motors (Strong: %u, Weak: %u)\n", strong, weak);
+
+            if (id >= 0 && id < MAX_EFFECTS &&
+                g_state.effect_uploaded[id]) {
+
+                uint16_t strong =
+                    g_state.effects[id].u.rumble.strong_magnitude;
+
+                uint16_t weak =
+                    g_state.effects[id].u.rumble.weak_magnitude;
+
+                uint16_t length =
+                    g_state.effects[id].replay.length;
+
+                // PLAY only when playback is active AND intensity is non-zero
+                if (ev.value > 0 && (strong > 0 || weak > 0)) {
+
+                    printf("[cosmic-xbox-driver] Force Feedback: PLAY -> Motors (Strong: %u, Weak: %u)\n",
+                           strong, weak);
+
                     fflush(stdout);
+
                     update_hardware_rumble(strong, weak, length);
+
                 } else {
-                    printf("[cosmic-xbox-driver] Force Feedback: STOP motors\n");
+
+                    printf("[cosmic-xbox-driver] Force Feedback: STOP motors (value: %d, Strong: %u, Weak: %u)\n",
+                           ev.value, strong, weak);
+
                     fflush(stdout);
+
                     stop_hardware_rumble();
                 }
             }
         }
     }
 }
+
 
 /* Send input event to uinput */
 static inline void emit_event(int uinput_fd, uint16_t type, uint16_t code, int32_t val) {
